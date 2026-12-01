@@ -5,13 +5,13 @@ declare(strict_types=1);
 namespace EugeneErg\JsonFormatterIcuI18nTranslator;
 
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\FilePathContainer;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\Message;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\TranslationFile;
 use EugeneErg\IcuI18nTranslator\Exceptions\TranslatorExceptionInterface;
 use EugeneErg\IcuI18nTranslator\FileLanguages;
 use EugeneErg\IcuI18nTranslator\FormatterInterface;
 use EugeneErg\IcuI18nTranslator\Syntax\IcuSyntax;
 use EugeneErg\IcuI18nTranslator\Syntax\MessageSyntaxInterface;
-use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Types;
 use EugeneErg\JsonFormatterIcuI18nTranslator\Exceptions\JsonFormatException;
 use JsonException;
 use stdClass;
@@ -106,10 +106,10 @@ final readonly class JsonFormatter implements FormatterInterface
         return new FilePathContainer($children);
     }
 
-    private function message(string $text, string $key, string $locale): Types
+    private function message(string $text, string $key, string $locale): Message
     {
         try {
-            return $this->syntax->toIcu($text, $locale);
+            return new Message($this->syntax->toIcu($text, $locale));
         } catch (TranslatorExceptionInterface $exception) {
             throw new JsonFormatException("\"{$key}\": {$exception->getMessage()}", previous: $exception);
         }
@@ -121,9 +121,9 @@ final readonly class JsonFormatter implements FormatterInterface
     private function data(FilePathContainer $container, string $locale): array|stdClass
     {
         $data = array_map(
-            fn (FilePathContainer|Types $child): array|stdClass|string => $child instanceof FilePathContainer
+            fn (FilePathContainer|Message $child): array|stdClass|string => $child instanceof FilePathContainer
                 ? $this->data($child, $locale)
-                : $this->syntax->fromIcu($child, $locale),
+                : $this->syntax->fromIcu($child->types, $locale),
             $container->children,
         );
 
