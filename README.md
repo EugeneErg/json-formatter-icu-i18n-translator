@@ -37,6 +37,9 @@ file_put_contents('lang/ru.json', $translator->getFile('json', 'messages', 'ru')
 - **Rejected values.** Numbers, booleans and `null` are not messages: the file is refused with the key named,
   e.g. `"a.b": a value is a message (string) or a group, not int.`
 - **Indentation.** 4 spaces by default; `indent: 2` for JavaScript projects.
+- **Message syntax.** Messages are ICU by default. Pass another `MessageSyntaxInterface` to read and write them in
+  their own syntax: `new JsonFormatter(new LaravelSyntax())` for Laravel's `:name` and `apple|apples`, or `TextSyntax`
+  for plain text where `{` is just a character. The translator always works with ICU.
 
 One thing JSON keeps and the translator does not: an object with keys `"0"`, `"1"`, … in order is written back as an
 array, because the translator's tree does not tell the two apart.
