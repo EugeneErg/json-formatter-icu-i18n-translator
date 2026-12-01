@@ -5,11 +5,11 @@ declare(strict_types=1);
 namespace Tests;
 
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\FilePathContainer;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\Message;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\TranslationFile;
 use EugeneErg\IcuI18nTranslator\FileLanguages;
 use EugeneErg\IcuI18nTranslator\Syntax\TextSyntax;
 use EugeneErg\IcuI18nTranslator\Testing\InMemoryTranslator;
-use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Types;
 use EugeneErg\JsonFormatterIcuI18nTranslator\Exceptions\JsonFormatException;
 use EugeneErg\JsonFormatterIcuI18nTranslator\JsonFormatter;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -44,7 +44,7 @@ final class JsonFormatterTest extends TestCase
     private static function strings(FilePathContainer $tree): array
     {
         return array_map(
-            static fn (FilePathContainer|Types $child): array|string => $child instanceof FilePathContainer ? self::strings($child) : (string) $child,
+            static fn (FilePathContainer|Message $child): array|string => $child instanceof FilePathContainer ? self::strings($child) : (string) $child->types,
             $tree->children,
         );
     }
