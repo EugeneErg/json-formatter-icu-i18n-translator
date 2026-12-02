@@ -44,6 +44,13 @@ file_put_contents('lang/ru.json', $translator->getFile('json', 'messages', 'ru')
 One thing JSON keeps and the translator does not: an object with keys `"0"`, `"1"`, … in order is written back as an
 array, because the translator's tree does not tell the two apart.
 
+## Writing over a file
+
+`updateFile()` (and `php artisan i18n:sync` of the Laravel package) writes the texts into an existing file: its keys
+keep their order, missing ones are added at the end of their object, ones the source no longer has are removed, an
+object stays an object and an array an array, and the file keeps its indentation (spaces or tabs, taken from the
+file) and its last new line. The result is read back and compared with what was meant before it is returned.
+
 ## Development
 
 ```bash
