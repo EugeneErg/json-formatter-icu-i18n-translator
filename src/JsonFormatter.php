@@ -9,15 +9,19 @@ use EugeneErg\IcuI18nTranslator\DataTransferObjects\Message;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\TranslationFile;
 use EugeneErg\IcuI18nTranslator\Exceptions\TranslatorExceptionInterface;
 use EugeneErg\IcuI18nTranslator\FileLanguages;
-use EugeneErg\IcuI18nTranslator\FormatterInterface;
+use EugeneErg\IcuI18nTranslator\MergingFormatterInterface;
 use EugeneErg\IcuI18nTranslator\Syntax\IcuSyntax;
 use EugeneErg\IcuI18nTranslator\Syntax\MessageSyntaxInterface;
 use EugeneErg\JsonFormatterIcuI18nTranslator\Exceptions\JsonFormatException;
 use JsonException;
 use stdClass;
 
+use function array_is_list;
+use function array_key_exists;
+use function get_object_vars;
 use function is_array;
 use function is_string;
+use function ksort;
 use function strlen;
 
 use const JSON_PRETTY_PRINT;
@@ -35,8 +39,12 @@ use const JSON_UNESCAPED_UNICODE;
  * The messages are ICU by default; another MessageSyntaxInterface (Laravel's ":name" and
  * "a|b") reads and writes them in its own syntax. Keys keep their order; a dot in a key
  * is not split, so flat files stay flat.
+ *
+ * formatOver() writes the texts into a file as it is: its keys keep their order, missing
+ * ones are added at the end of their object, ones the source lacks are removed, and the
+ * file keeps its indentation (spaces or tabs) and its last new line.
  */
-final readonly class JsonFormatter implements FormatterInterface
+final readonly class JsonFormatter implements MergingFormatterInterface
 {
     /**
      * @param MessageSyntaxInterface $syntax how the messages are written
@@ -46,6 +54,21 @@ final readonly class JsonFormatter implements FormatterInterface
         private MessageSyntaxInterface $syntax = new IcuSyntax(),
         private int $indent = 4,
     ) {
+    }
+
+    /**
+     * @param array<mixed>|stdClass $data
+     * @param string $indent one level: spaces or a tab
+     */
+    private static function encode(array|stdClass $data, string $indent): string
+    {
+        $json = json_encode($data, JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+
+        return $indent === '    ' ? $json : (string) preg_replace_callback(
+            '/^( +)/m',
+            static fn (array $match): string => str_repeat($indent, intdiv(strlen($match[1]), 4)),
+            $json,
+        );
     }
 
     public function languages(): FileLanguages
@@ -70,21 +93,90 @@ final readonly class JsonFormatter implements FormatterInterface
 
     public function format(TranslationFile $file): string
     {
-        $json = json_encode(
-            (object) $this->data($file->first(), $file->firstLocale()),
-            JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR,
-        );
+        return self::encode((object) $this->data($file->first(), $file->firstLocale()), str_repeat(' ', $this->indent)) . "\n";
+    }
 
-        if ($this->indent !== 4) {
-            // JSON strings hold no raw new lines, so every leading run of spaces is indentation
-            $json = (string) preg_replace_callback(
-                '/^( +)/m',
-                fn (array $match): string => str_repeat(' ', intdiv(strlen($match[1]), 4) * $this->indent),
-                $json,
-            );
+    public function formatOver(TranslationFile $file, string $base): string
+    {
+        try {
+            $current = json_decode($base, flags: JSON_THROW_ON_ERROR);
+        } catch (JsonException $exception) {
+            throw new JsonFormatException('Invalid JSON: ' . $exception->getMessage(), previous: $exception);
         }
 
-        return $json . "\n";
+        if (!is_array($current) && !$current instanceof stdClass) {
+            throw new JsonFormatException('A translation file is a JSON object.');
+        }
+
+        // JSON strings hold no raw new lines: the first indented line shows the file's indentation
+        $indent = preg_match('/^([ \\t]+)\\S/m', $base, $match) === 1 ? $match[1] : str_repeat(' ', $this->indent);
+
+        $locale = $file->firstLocale();
+        $result = self::encode($this->merged($current, $file->first(), $locale), $indent) . (str_ends_with($base, "\n") ? "\n" : '');
+
+        // read back: what is written is what was meant, or nothing is
+        if ($this->texts($this->parse($result, $locale)->first(), $locale) !== $this->texts($file->first(), $locale)) {
+            throw new JsonFormatException('The file could not be written over safely; write it anew with format().');
+        }
+
+        return $result;
+    }
+
+    /**
+     * Every message as the file writes it, by its path.
+     *
+     * @return array<array-key, string>
+     */
+    private function texts(FilePathContainer $tree, string $locale, string $path = ''): array
+    {
+        $texts = [];
+
+        foreach ($tree->children as $key => $child) {
+            if ($child instanceof Message) {
+                $texts[$path . $key] = $this->syntax->fromIcu($child->types, $locale);
+            } elseif ($child->children === []) {
+                $texts[$path . $key . "\0"] = '[]'; // an empty group is still there
+            } else {
+                foreach ($this->texts($child, $locale, $path . $key . "\0") as $name => $text) {
+                    $texts[$name] = $text;
+                }
+            }
+        }
+
+        ksort($texts);
+
+        return $texts;
+    }
+
+    /**
+     * $tree in the shape of $current: its keys in their order, new ones after them, an object
+     * stays an object and an array an array.
+     *
+     * @param array<mixed>|stdClass $current
+     *
+     * @return array<array-key, mixed>|stdClass
+     */
+    private function merged(array|stdClass $current, FilePathContainer $tree, string $locale): array|stdClass
+    {
+        $data = [];
+
+        foreach (is_array($current) ? $current : get_object_vars($current) as $key => $value) {
+            $child = $tree->children[$key] ?? null;
+
+            if ($child !== null) {
+                $data[$key] = $child instanceof Message
+                    ? $this->syntax->fromIcu($child->types, $locale)
+                    : ($value instanceof stdClass || is_array($value) ? $this->merged($value, $child, $locale) : $this->data($child, $locale));
+            }
+        }
+
+        foreach ($tree->children as $key => $child) {
+            if (!array_key_exists($key, $data)) {
+                $data[$key] = $child instanceof Message ? $this->syntax->fromIcu($child->types, $locale) : $this->data($child, $locale);
+            }
+        }
+
+        return is_array($current) && array_is_list($data) ? $data : (object) $data;
     }
 
     /**
